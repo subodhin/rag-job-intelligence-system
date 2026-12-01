@@ -22,10 +22,11 @@ def handle_job_search(query: str, user_context=None):
     # Extract persistent context
     # ---------------------------------------
 
-    profile = user_context.get("profile", {}) if user_context else {}
-    preferences = user_context.get("preferences", {}) if user_context else {}
-    #conversation = user_context.get("conversation", []) if user_context else []
-    conversation = user_context.get("conversation", [])[-6:] if user_context else []
+    profile = (user_context or {}).get("profile") or {}
+    preferences = (user_context or {}).get("preferences") or {}
+    conversation = (user_context or {}).get("conversation") or []
+
+    conversation = conversation[-6:]
 
     # Convert conversation into readable text
     conversation_text = "\n".join(

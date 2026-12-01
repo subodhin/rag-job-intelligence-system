@@ -10,6 +10,7 @@ from app.ai.groq_generation_service import generate_response
 
 class CVGraphState(TypedDict):
     cv_id: str
+    user_id: str
     query: str
     query_vector: List[float]
     results: List[Dict[str, Any]]
@@ -40,6 +41,7 @@ def retrieve_cv_node(state: CVGraphState):
 
     results = search_cv(
         state["cv_id"],
+        state["user_id"],
         state["query_vector"],
         top_k=3
     )

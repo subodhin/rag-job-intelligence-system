@@ -44,6 +44,18 @@ def initialize_database():
             user_id TEXT UNIQUE NOT NULL
         )
     """)
+    cursor.execute("""
+
+        CREATE TABLE IF NOT EXISTS guest_sessions (
+            session_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            FOREIGN KEY (user_id) REFERENCES users(user_id)
+        )
+    """)
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS profiles (

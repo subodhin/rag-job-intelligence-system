@@ -1,21 +1,13 @@
-import os
 import uuid
 
-from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
-QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
-
-client = QdrantClient(
-    url=QDRANT_URL,
-    api_key=QDRANT_API_KEY or None,
-)
+from app.services.qdrant_service import client
 
 COLLECTION_NAME = "cv_documents"
 
 
-def store_cv_embeddings(cv_id, embedded_chunks):
+def store_cv_embeddings(cv_id, user_id, embedded_chunks):
     points = []
 
     for index, item in enumerate(embedded_chunks):
@@ -28,6 +20,7 @@ def store_cv_embeddings(cv_id, embedded_chunks):
                 vector=vector,
                 payload={
                     "cv_id": cv_id,
+                    "user_id": user_id,
                     "text": document.page_content,
                     "page": document.metadata.get("page"),
                     "chunk_index": index,
@@ -62,7 +55,7 @@ def ensure_cv_collection():
         )
 
 
-def search_cv(cv_id, query_vector, top_k=3):
+def search_cv(cv_id, user_id, query_vector, top_k=3):
     results = client.query_points(
         collection_name=COLLECTION_NAME,
         query=query_vector,
@@ -72,7 +65,11 @@ def search_cv(cv_id, query_vector, top_k=3):
                 {
                     "key": "cv_id",
                     "match": {"value": cv_id},
-                }
+                },
+                {
+                    "key": "user_id",
+                    "match": {"value": user_id},
+                },
             ]
         },
     )
