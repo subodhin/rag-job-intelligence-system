@@ -1,16 +1,19 @@
 from urllib import response
 import uuid
 import os
-
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from opentelemetry import context
+from app.context.session_router import (
+    router as session_router,
+    get_session_from_header
+)
 import requests
 import time
 
 # from app import rag_prompt
 from app.prompts import SYSTEM_PROMPT
-from app.models.schemas import AskRequest, CVSearchRequest
+from app.models.schemas import AskRequest, CVSearchRequest, JobTrackingRequest
 from app.services import semantic_search_service
 from app.services.cv_parser import parse_cv
 from app.services.data_service import (
@@ -39,7 +42,7 @@ from app.ai.groq_intent_detector import detect_intent_groq
 from app.context.database import initialize_database
 from app.ai.groq_generation_service import generate_response
 from fastapi.responses import RedirectResponse
-from app.tools.job_tools import record_job_event
+from app.tools.job_tools import record_job_event, get_saved_jobs, track_job
 from app.services.external_jobs import get_jobs as get_external_jobs
 import json
 from app.services.cv_processor import chunk_documents
@@ -57,6 +60,7 @@ from app.services.cv_vector_store import search_cv
 import time
 from fastapi import HTTPException
 from app.ai.groq_generation_service import generate_response
+#from app.context.session_router import router as session_router
 
 app = FastAPI(
     swagger_ui_parameters={
@@ -84,6 +88,7 @@ app.add_middleware(
 )
 
 app.include_router(context_router)
+app.include_router(session_router)
 
 #OLLAMA_URL = "http://localhost:11434/api/generate"
 
@@ -140,14 +145,17 @@ def ask(request: AskRequest):
 
 @app.get("/jobs")
 def get_jobs():
-    #TEST API for raw data jobs  
+    #TEST API for raw data jobs
 
     jobs = load_jobs()
 
     return jobs
 
 @app.get("/jobs/{job_id}/apply")
-def apply_to_job(job_id: int, user_id: str):
+def apply_to_job(
+    job_id: int,
+    session: dict = Depends(get_session_from_header),
+):
 
     jobs = get_external_jobs()
 
@@ -163,7 +171,7 @@ def apply_to_job(job_id: int, user_id: str):
         )
 
     record_job_event(
-        user_id,
+        session["user_id"],
         job_id,
         "apply_clicked"
     )
@@ -173,7 +181,21 @@ def apply_to_job(job_id: int, user_id: str):
     )
 
 
-#straight map form external API 
+@app.get("/jobs/saved")
+def read_saved_jobs(session: dict = Depends(get_session_from_header)):
+    return get_saved_jobs(session["user_id"])
+
+
+@app.put("/jobs/{job_id}/tracking")
+def update_job_tracking(
+    job_id: int,
+    request: JobTrackingRequest,
+    session: dict = Depends(get_session_from_header),
+):
+    return track_job(session["user_id"], job_id, request.status)
+
+
+#straight map form external API
 @app.get("/search")
 def search(skill: str):
 
@@ -281,7 +303,7 @@ def search_ai(request: AskRequest):
             status_code=500,
             detail="Failed to generate an AI response.",
         )
-    
+
 @app.get("/parse-query")
 def parse(query: str):
 
@@ -303,7 +325,7 @@ def insights():
 async def classify_intent(query: AskRequest):
 
     print("Classifying Intent for Query:::::", query.query)
-    
+
     #phi SLM model for intent detection
     #result = detect_intent(query.query)
 
@@ -509,7 +531,7 @@ def agent(request: AskRequest):
 
     # 1. Detect intent
    # intent = detect_intent(query)
-    
+
     intent = detect_intent_groq(query)
 
 
@@ -548,87 +570,144 @@ def agent(request: AskRequest):
         "tool_result": tool_result
     }
 
-
 @app.post("/ai-agent-context")
-async def ai_agent_context(request: ContextAgentRequest):
-
+async def ai_agent_context(
+    request: ContextAgentRequest,
+    session: dict = Depends(get_session_from_header)
+):
     print(":::::::::::::::::::/ai-agent-context:::::::::::::::::")
-    print("User ID:", request.user_id)
-    print("User Query:", request.query)
 
-    # ---------------------------------------
-    # Load existing persistent user context -- UI intergration ready
-    # ---------------------------------------
+    # Identity comes exclusively from the authenticated session.
+    user_id = session["user_id"]
 
-    user_context = get_user_context(request.user_id)
+    print("Authenticated User ID:", user_id)
+
+    # 1. Load authenticated user's context
+    user_context = get_user_context(user_id)
 
     if user_context is None:
         raise HTTPException(
             status_code=404,
-            detail="User not found"
+            detail="User context not found"
         )
 
-    print("User Context:::::::::::::::::", user_context)
-
-    # ---------------------------------------
-    # Detect intent
-    # ---------------------------------------
-
-# LLM through groq model for intent detection
+    # 2. Detect intent
     intent_result = detect_intent_groq(request.query)
 
-    print(
-        "Detected Intent:::::::::::::::::",
-        intent_result
-    )
+    print("Detected Intent:", intent_result)
 
-    # ---------------------------------------
-    # Route request to agent
-    # ---------------------------------------
-
+    # 3. Route request to appropriate agent
     response = route_request(
         intent_result["intent"],
         request.query,
         user_context
     )
 
-    # ---------------------------------------
-    # Save current user message
-    # ---------------------------------------
-
+    # 4. Save user message
     save_message(
-        user_id=request.user_id,
+        user_id=user_id,
         role="user",
         content=request.query
     )
 
-    # ---------------------------------------
-    # Save assistant response
-    # ---------------------------------------
-
+    # 5. Save assistant response
     save_message(
-        user_id=request.user_id,
+        user_id=user_id,
         role="assistant",
         content=json.dumps(response)
     )
 
-    # ---------------------------------------
-    # Return response
-    # ---------------------------------------
-
-    print_user_context(
-        get_user_context(request.user_id)
-    )
-
+    # 6. Return response
     return {
-        "user_id": request.user_id,
+        "user_id": user_id,
         "context": user_context,
         "intent": intent_result,
         "response": response
     }
 
+# @app.post("/ai-agent-context")
+# async def ai_agent_context(request: ContextAgentRequest):
+
+#     print(":::::::::::::::::::/ai-agent-context:::::::::::::::::")
+#     print("User ID:", request.user_id)
+#     print("User Query:", request.query)
+
+#     # ---------------------------------------
+#     # Load existing persistent user context -- UI intergration ready
+#     # ---------------------------------------
+
+#     user_context = get_user_context(request.user_id)
+
+#     if user_context is None:
+#         raise HTTPException(
+#             status_code=404,
+#             detail="User not found"
+#         )
+
+#     print("User Context:::::::::::::::::", user_context)
+
+#     # ---------------------------------------
+#     # Detect intent
+#     # ---------------------------------------
+
+# # LLM through groq model for intent detection
+#     intent_result = detect_intent_groq(request.query)
+
+#     print(
+#         "Detected Intent:::::::::::::::::",
+#         intent_result
+#     )
+
+#     # ---------------------------------------
+#     # Route request to agent
+#     # ---------------------------------------
+
+#     response = route_request(
+#         intent_result["intent"],
+#         request.query,
+#         user_context
+#     )
+
+#     # ---------------------------------------
+#     # Save current user message
+#     # ---------------------------------------
+
+#     save_message(
+#         user_id=request.user_id,
+#         role="user",
+#         content=request.query
+#     )
+
+#     # ---------------------------------------
+#     # Save assistant response
+#     # ---------------------------------------
+
+#     save_message(
+#         user_id=request.user_id,
+#         role="assistant",
+#         content=json.dumps(response)
+#     )
+
+#     # ---------------------------------------
+#     # Return response
+#     # ---------------------------------------
+
+#     print_user_context(
+#         get_user_context(request.user_id)
+#     )
+
+#     return {
+#         "user_id": request.user_id,
+#         "context": user_context,
+#         "intent": intent_result,
+#         "response": response
+#     }
+
 @app.post("/cv/upload")
-async def upload_cv(file: UploadFile = File(...)):
+async def upload_cv(
+    file: UploadFile = File(...),
+    session: dict = Depends(get_session_from_header),
+):
 
     if file.content_type != "application/pdf":
         return {
@@ -657,6 +736,7 @@ async def upload_cv(file: UploadFile = File(...)):
 
     stored = store_cv_embeddings(
     cv_id,
+    session["user_id"],
     embedded_chunks
 )
 
@@ -672,12 +752,16 @@ async def upload_cv(file: UploadFile = File(...)):
 }
 
 @app.post("/cv/search")
-async def cv_search(request: CVSearchRequest):
+async def cv_search(
+    request: CVSearchRequest,
+    session: dict = Depends(get_session_from_header),
+):
 
     query_vector = embed_query(request.query)
 
     results = search_cv(
         request.cv_id,
+        session["user_id"],
         query_vector,
         top_k=3
     )
@@ -695,4 +779,4 @@ async def cv_search(request: CVSearchRequest):
             for result in results
         ]
     }
-    
+

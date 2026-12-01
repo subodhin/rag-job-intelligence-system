@@ -6,6 +6,7 @@ graph = build_cv_graph()
 
 initial_state = {
     "cv_id": "cv_16caa1e9",
+    "user_id": "guest_test_cv_graph",
     "query": "How is the React experience?"
 }
 

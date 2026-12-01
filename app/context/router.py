@@ -1,32 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.context.session_router import get_session_from_header
 from app.context.context_service import (
-    create_user,
-    get_user,
-    save_profile,
-    get_profile,
-    save_preferences,
-    get_preferences,
-    save_message,
-    get_conversation
-)
-
-from app.context.context_service import (
-    create_user,
-    get_user,
-    save_profile,
-    get_profile,
-    save_preferences,
-    get_preferences,
-    save_message,
-    get_conversation,
-    get_user_context
-)
-
-from app.context.context_service import (
-    create_user,
-    get_user,
     save_profile,
     get_profile,
     save_preferences,
@@ -37,30 +13,25 @@ from app.context.context_service import (
     delete_profile,
     delete_preferences,
     delete_conversation,
-    delete_user_context
+    delete_user_context,
 )
-
 
 router = APIRouter(
     prefix="/context",
-    tags=["Context"]
+    tags=["Context"],
 )
 
 
-class UserRequest(BaseModel):
-    user_id: str
-
-
 class ProfileRequest(BaseModel):
-    target_role: str = None
-    experience_level: str = None
-    skills: str = None
+    target_role: str | None = None
+    experience_level: str | None = None
+    skills: str | None = None
 
 
 class PreferencesRequest(BaseModel):
     remote_only: bool = False
-    preferred_locations: str = None
-    preferred_skills: str = None
+    preferred_locations: str | None = None
+    preferred_skills: str | None = None
 
 
 class MessageRequest(BaseModel):
@@ -68,188 +39,125 @@ class MessageRequest(BaseModel):
     content: str
 
 
-@router.post("/users")
-def create_context_user(request: UserRequest):
-
-    print(f"Creating user with ID::::::::::::::::::::::: {request.user_id}")
-
-    create_user(request.user_id)
-
-    return {
-        "message": "User created",
-        "user_id": request.user_id
-    }
+def get_current_user_id(session: dict = Depends(get_session_from_header)):
+    return session["user_id"]
 
 
-@router.get("/users/{user_id}")
-def get_context_user(user_id: str):
-
-    print(f"Fetching user with ID::::::::::::::::::::::: {user_id}")
-
-    user = get_user(user_id)
-
-    if user is None:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found"
-        )
-
-    return user
-
-
-@router.put("/users/{user_id}/profile")
-def update_profile(
-    
-    user_id: str,
-    request: ProfileRequest
-):
-
-    print(f"Updating profile for user with ID::::::::::::::::::::::: {user_id}")
-
-    save_profile(
-        user_id=user_id,
-        target_role=request.target_role,
-        experience_level=request.experience_level,
-        skills=request.skills
-    )
-
-    return get_profile(user_id)
-
-
-@router.get("/users/{user_id}/profile")
-def read_profile(user_id: str):
-
-    profile = get_profile(user_id)
-    print(f"Fetching profile for user with ID::::::::::::::::::::::: {user_id}")
-
-    if profile is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Profile not found"
-        )
-
-    return profile
-
-
-@router.put("/users/{user_id}/preferences")
-def update_preferences(
-    user_id: str,
-    request: PreferencesRequest
-):
-
-    print(f"Updating preferences for user with ID::::::::::::::::::::::: {user_id}") 
-    save_preferences(
-        user_id=user_id,
-        remote_only=request.remote_only,
-        preferred_locations=request.preferred_locations,
-        preferred_skills=request.preferred_skills
-    )
-
-    return get_preferences(user_id)
-
-
-@router.get("/users/{user_id}/preferences")
-def read_preferences(user_id: str):
-
-    preferences = get_preferences(user_id)
-    print(f"Fetching preferences for user with ID::::::::::::::::::::::: {user_id}")
-
-    if preferences is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Preferences not found"
-        )
-
-    return preferences
-
-
-@router.post("/users/{user_id}/messages")
-def add_message(
-    user_id: str,
-    request: MessageRequest
-):
-    print(f"Adding message for user with ID::::::::::::::::::::::: {user_id}")
-    if request.role not in ["user", "assistant"]:
-        raise HTTPException(
-            status_code=400,
-            detail="Role must be 'user' or 'assistant'"
-        )
-
-    save_message(
-        user_id=user_id,
-        role=request.role,
-        content=request.content
-    )
-
-    return {
-        "message": "Message saved"
-    }
-
-
-@router.get("/users/{user_id}/messages")
-def read_messages(user_id: str):
-    print(f"Fetching messages for user with ID::::::::::::::::::::::: {user_id}")
-
-    return get_conversation(user_id)
-
-
-
-@router.get("/users/{user_id}/context")
-def read_user_context(user_id: str):
-
+@router.get("/me")
+def read_my_context(user_id: str = Depends(get_current_user_id)):
     context = get_user_context(user_id)
-    print(f"Fetching context for user with ID::::::::::::::::::::::: {user_id}")
 
     if context is None:
         raise HTTPException(
             status_code=404,
-            detail="User not found"
+            detail="User context not found",
         )
 
     return context
 
 
-@router.delete("/users/{user_id}/profile")
-def remove_profile(user_id: str):
-    print(f"Deleting profile for user with ID::::::::::::::::::::::: {user_id}")
+@router.put("/me/profile")
+def update_my_profile(
+    request: ProfileRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    save_profile(
+        user_id=user_id,
+        target_role=request.target_role,
+        experience_level=request.experience_level,
+        skills=request.skills,
+    )
 
+    return get_profile(user_id)
+
+
+@router.get("/me/profile")
+def read_my_profile(user_id: str = Depends(get_current_user_id)):
+    profile = get_profile(user_id)
+
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Profile not found",
+        )
+
+    return profile
+
+
+@router.put("/me/preferences")
+def update_my_preferences(
+    request: PreferencesRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    save_preferences(
+        user_id=user_id,
+        remote_only=request.remote_only,
+        preferred_locations=request.preferred_locations,
+        preferred_skills=request.preferred_skills,
+    )
+
+    return get_preferences(user_id)
+
+
+@router.get("/me/preferences")
+def read_my_preferences(user_id: str = Depends(get_current_user_id)):
+    preferences = get_preferences(user_id)
+
+    if preferences is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Preferences not found",
+        )
+
+    return preferences
+
+
+@router.post("/me/messages")
+def add_my_message(
+    request: MessageRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    # A guest may submit only their own user messages.
+    # Assistant messages must be saved by trusted backend logic.
+    if request.role != "user":
+        raise HTTPException(
+            status_code=400,
+            detail="Only user messages can be submitted",
+        )
+
+    save_message(
+        user_id=user_id,
+        role="user",
+        content=request.content,
+    )
+
+    return {"message": "Message saved"}
+
+
+@router.get("/me/messages")
+def read_my_messages(user_id: str = Depends(get_current_user_id)):
+    return get_conversation(user_id)
+
+
+@router.delete("/me/profile")
+def remove_my_profile(user_id: str = Depends(get_current_user_id)):
     delete_profile(user_id)
-
-    return {
-        "message": "Profile deleted"
-    }
+    return {"message": "Profile deleted"}
 
 
-@router.delete("/users/{user_id}/preferences")
-def remove_preferences(user_id: str):
-
-    print(f"Deleting preferences for user with ID::::::::::::::::::::::: {user_id}")
-
+@router.delete("/me/preferences")
+def remove_my_preferences(user_id: str = Depends(get_current_user_id)):
     delete_preferences(user_id)
-
-    return {
-        "message": "Preferences deleted"
-    }
+    return {"message": "Preferences deleted"}
 
 
-@router.delete("/users/{user_id}/messages")
-def remove_conversation(user_id: str):
-    print(f"Deleting conversation for user with ID::::::::::::::::::::::: {user_id}")
-
+@router.delete("/me/messages")
+def remove_my_messages(user_id: str = Depends(get_current_user_id)):
     delete_conversation(user_id)
-
-    return {
-        "message": "Conversation deleted"
-    }
+    return {"message": "Conversation deleted"}
 
 
-@router.delete("/users/{user_id}/context")
-def remove_user_context(user_id: str):
-
-    print(f"Deleting user context for user with ID::::::::::::::::::::::: {user_id}")
-
+@router.delete("/me")
+def remove_my_context(user_id: str = Depends(get_current_user_id)):
     delete_user_context(user_id)
-
-    return {
-        "message": "User context deleted"
-    }
+    return {"message": "User context deleted"}
