@@ -1,10 +1,13 @@
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from app.context.session_service import (
     create_guest_session,
     get_active_guest_session,
     revoke_guest_session,
 )
+
+bearer_scheme = HTTPBearer(auto_error=False)
 
 router = APIRouter(
     prefix="/sessions",
@@ -13,23 +16,17 @@ router = APIRouter(
 
 
 def get_session_from_header(
-    authorization: str | None = Header(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ):
-    if not authorization:
+    if credentials is None:
         raise HTTPException(
             status_code=401,
             detail="Session token required",
         )
 
-    scheme, separator, token = authorization.partition(" ")
+    token = credentials.credentials
 
-    if not separator or scheme.lower() != "bearer" or not token.strip():
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authorization header",
-        )
-
-    session = get_active_guest_session(token.strip())
+    session = get_active_guest_session(token)
 
     if session is None:
         raise HTTPException(
@@ -42,21 +39,14 @@ def get_session_from_header(
 
 @router.post("/guest")
 def create_guest():
-    """
-    Create a guest session.
-
-    The token is returned to the trusted Next.js server,
-    not directly exposed to browser JavaScript.
-    """
+    """Create a guest session."""
     return create_guest_session()
 
 
 @router.get("/current")
 def get_current_session(
-    authorization: str | None = Header(default=None),
+    session: dict = Depends(get_session_from_header),
 ):
-    session = get_session_from_header(authorization)
-
     return {
         "session_id": session["session_id"],
         "user_id": session["user_id"],
@@ -66,13 +56,10 @@ def get_current_session(
 
 @router.delete("/current")
 def delete_current_session(
-    authorization: str | None = Header(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    session: dict = Depends(get_session_from_header),
 ):
-    session = get_session_from_header(authorization)
-
-    revoked = revoke_guest_session(
-        authorization.partition(" ")[2].strip()
-    )
+    revoked = revoke_guest_session(credentials.credentials)
 
     if not revoked:
         raise HTTPException(
