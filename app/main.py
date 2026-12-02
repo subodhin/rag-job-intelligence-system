@@ -38,7 +38,7 @@ from app.models.schemas import ContextAgentRequest
 from app.models.schemas import AskRequest
 from app.models.schemas import ContextAgentRequest
 from app.context.context_service import get_user_context, print_user_context,save_message
-from app.ai.groq_intent_detector import detect_intent_groq
+from app.ai.groq_intent_detector import detect_intent_groq,is_greeting, is_greeting
 from app.context.database import initialize_database
 from app.ai.groq_generation_service import generate_response
 from fastapi.responses import RedirectResponse
@@ -60,6 +60,7 @@ from app.services.cv_vector_store import search_cv
 import time
 from fastapi import HTTPException
 from app.ai.groq_generation_service import generate_response
+
 #from app.context.session_router import router as session_router
 
 app = FastAPI(
@@ -574,15 +575,15 @@ def agent(request: AskRequest):
 async def ai_agent_context(
     request: ContextAgentRequest,
     session: dict = Depends(get_session_from_header)
-):
+  ):
     print(":::::::::::::::::::/ai-agent-context:::::::::::::::::")
 
-    # Identity comes exclusively from the authenticated session.
+    # 1. Get authenticated user identity
     user_id = session["user_id"]
 
     print("Authenticated User ID:", user_id)
 
-    # 1. Load authenticated user's context
+    # 2. Load authenticated user's context
     user_context = get_user_context(user_id)
 
     if user_context is None:
@@ -591,117 +592,63 @@ async def ai_agent_context(
             detail="User context not found"
         )
 
-    # 2. Detect intent
-    intent_result = detect_intent_groq(request.query)
+    query = request.query.strip()
 
-    print("Detected Intent:", intent_result)
+    # 3. Detect greeting before calling the LLM
+    if is_greeting(query):
 
-    # 3. Route request to appropriate agent
-    response = route_request(
-        intent_result["intent"],
-        request.query,
-        user_context
-    )
+        intent_result = {
+            "intent": "greeting"
+        }
 
-    # 4. Save user message
+        response = {
+            "intent": "greeting",
+            "agent": "greeting_agent",
+            "message": (
+                "Hello! I'm your AI Job Assistant. "
+                "I can help you find jobs, analyse skill gaps, "
+                "explore job market insights, and manage saved jobs."
+            )
+        }
+
+        print("Detected Intent: greeting")
+
+    else:
+
+        # 4. Detect intent using Groq
+        intent_result = detect_intent_groq(query)
+
+        print("Detected Intent:", intent_result)
+
+        # 5. Route request to appropriate agent
+        response = route_request(
+            intent_result["intent"],
+            query,
+            user_context
+        )
+
+    # 6. Save user message
     save_message(
         user_id=user_id,
         role="user",
-        content=request.query
+        content=query
     )
 
-    # 5. Save assistant response
+    # 7. Save assistant response
     save_message(
         user_id=user_id,
         role="assistant",
         content=json.dumps(response)
     )
 
-    # 6. Return response
+    # 8. Return response
     return {
         "user_id": user_id,
         "context": user_context,
         "intent": intent_result,
         "response": response
     }
-
-# @app.post("/ai-agent-context")
-# async def ai_agent_context(request: ContextAgentRequest):
-
-#     print(":::::::::::::::::::/ai-agent-context:::::::::::::::::")
-#     print("User ID:", request.user_id)
-#     print("User Query:", request.query)
-
-#     # ---------------------------------------
-#     # Load existing persistent user context -- UI intergration ready
-#     # ---------------------------------------
-
-#     user_context = get_user_context(request.user_id)
-
-#     if user_context is None:
-#         raise HTTPException(
-#             status_code=404,
-#             detail="User not found"
-#         )
-
-#     print("User Context:::::::::::::::::", user_context)
-
-#     # ---------------------------------------
-#     # Detect intent
-#     # ---------------------------------------
-
-# # LLM through groq model for intent detection
-#     intent_result = detect_intent_groq(request.query)
-
-#     print(
-#         "Detected Intent:::::::::::::::::",
-#         intent_result
-#     )
-
-#     # ---------------------------------------
-#     # Route request to agent
-#     # ---------------------------------------
-
-#     response = route_request(
-#         intent_result["intent"],
-#         request.query,
-#         user_context
-#     )
-
-#     # ---------------------------------------
-#     # Save current user message
-#     # ---------------------------------------
-
-#     save_message(
-#         user_id=request.user_id,
-#         role="user",
-#         content=request.query
-#     )
-
-#     # ---------------------------------------
-#     # Save assistant response
-#     # ---------------------------------------
-
-#     save_message(
-#         user_id=request.user_id,
-#         role="assistant",
-#         content=json.dumps(response)
-#     )
-
-#     # ---------------------------------------
-#     # Return response
-#     # ---------------------------------------
-
-#     print_user_context(
-#         get_user_context(request.user_id)
-#     )
-
-#     return {
-#         "user_id": request.user_id,
-#         "context": user_context,
-#         "intent": intent_result,
-#         "response": response
-#     }
+   
 
 @app.post("/cv/upload")
 async def upload_cv(

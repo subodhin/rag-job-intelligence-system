@@ -267,10 +267,27 @@ def get_jobs_for_skill_analysis1(target_role: str):
 
     return relevant_jobs
 
+def generate_insights(category: str = "general"):
 
-def generate_insights():
+    if category == "ai":
+        search_terms = [
+            "AI Engineer",
+            "Machine Learning Engineer",
+            "LLM Engineer",
+            "Generative AI",
+            "Agentic AI"
+        ]
 
-    jobs = get_jobs()
+        jobs_by_id = {}
+
+        for term in search_terms:
+            for job in get_jobs(search=term):
+                jobs_by_id[job["id"]] = job
+
+        jobs = list(jobs_by_id.values())
+
+    else:
+        jobs = get_jobs()
 
     skill_counts = {}
     total_salary = 0
@@ -278,38 +295,36 @@ def generate_insights():
 
     for job in jobs:
 
-        # Salary calculation
         salary = job.get("salary")
 
-        if isinstance(salary, (int, float)):
+        if isinstance(salary, (int, float)) and salary > 0:
             total_salary += salary
             salary_count += 1
 
-        # Skill frequency calculation
         for skill in job.get("skills", []):
+            if not isinstance(skill, str):
+                continue
 
             skill = skill.lower().strip()
 
-            skill_counts[skill] = (
-                skill_counts.get(skill, 0) + 1
-            )
+            if skill:
+                skill_counts[skill] = skill_counts.get(skill, 0) + 1
 
     average_salary = (
         total_salary / salary_count
-        if salary_count else 0
+        if salary_count else None
     )
 
-    # Sort skills by frequency
     top_skills = sorted(
         skill_counts.items(),
         key=lambda x: x[1],
         reverse=True
-    )
-
-    print("Service - Average Salary:", average_salary)
-    print("Service - Top Skills:", top_skills[:5])
+    )[:10]
 
     return {
+        "category": category,
+        "jobs_analysed": len(jobs),
+        "salary_jobs_analysed": salary_count,
         "average_salary": average_salary,
-        "top_skills": top_skills[:5]
+        "top_skills": top_skills
     }

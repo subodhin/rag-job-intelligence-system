@@ -3,6 +3,22 @@ import json
 import requests
 
 from dotenv import load_dotenv
+import re
+
+GREETINGS = {
+    "hi",
+    "hello",
+    "hey",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "howdy",
+}
+
+
+def is_greeting(query: str) -> bool:
+    normalized = re.sub(r"[^\w\s]", "", query.lower()).strip()
+    return normalized in GREETINGS
 
 load_dotenv()
 
