@@ -108,6 +108,21 @@ def track_job(user_id, job_id, status):
     }
 
 
+def unsave_job(user_id, job_id):
+    """Delete a saved job only when it belongs to the given user."""
+    connection = get_connection()
+    cursor = connection.cursor()
+    execute_query(
+        cursor,
+        "DELETE FROM job_tracking WHERE user_id = ? AND job_id = ?",
+        (user_id, str(job_id)),
+    )
+    connection.commit()
+    deleted = cursor.rowcount > 0
+    connection.close()
+    return deleted
+
+
 def record_job_event(user_id, job_id, event_type):
     """Record an event for a job."""
     create_user(user_id)
