@@ -13,7 +13,10 @@ import time
 
 # from app import rag_prompt
 from app.prompts import SYSTEM_PROMPT
-from app.models.schemas import AskRequest, CVSearchRequest, JobTrackingRequest
+from app.models.schemas import (
+    AskRequest, CVSearchRequest, JobTrackingRequest, SavedJobRequest,
+    JobDiscoveryResponse,
+)
 from app.services import semantic_search_service
 from app.services.cv_parser import parse_cv
 from app.services.data_service import (
@@ -42,8 +45,10 @@ from app.ai.groq_intent_detector import detect_intent_groq,is_greeting, is_greet
 from app.context.database import initialize_database
 from app.ai.groq_generation_service import generate_response
 from fastapi.responses import RedirectResponse
-from app.tools.job_tools import record_job_event, get_saved_jobs, track_job
-from app.services.external_jobs import get_jobs as get_external_jobs
+from app.tools.job_tools import record_job_event, get_saved_jobs, track_job, save_job, unsave_job
+from app.services.external_jobs import get_jobs as get_external_jobs, provider_registry
+from app.providers.registry import ProviderUnavailableError
+from app.services.job_relevance import filter_relevant_jobs, normalize_search_query
 import json
 from app.services.cv_processor import chunk_documents
 from app.services.cv_embeddings import embed_documents
@@ -152,16 +157,47 @@ def get_jobs():
 
     return jobs
 
+
+@app.get(
+    "/jobs/discovery",
+    response_model=JobDiscoveryResponse,
+    summary="Discover jobs across registered providers",
+)
+def discover_jobs(
+    search: str | None = None,
+    session: dict = Depends(get_session_from_header),
+):
+    """Return normalized, deduplicated jobs and provider health details."""
+    cleaned_search = normalize_search_query(search)
+    try:
+        result = provider_registry.fetch_jobs_with_status(search=cleaned_search)
+    except ProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": "All job providers are currently unavailable",
+                "failed_providers": exc.failed_providers,
+            },
+        ) from exc
+    jobs = filter_relevant_jobs(result.jobs, cleaned_search)
+    return {
+        "jobs": jobs,
+        "total": len(jobs),
+        "successful_providers": result.successful_providers,
+        "failed_providers": result.failed_providers,
+    }
+
 @app.get("/jobs/{job_id}/apply")
 def apply_to_job(
-    job_id: int,
+    job_id: str,
     session: dict = Depends(get_session_from_header),
 ):
 
     jobs = get_external_jobs()
+    tracking_id = _coerce_job_id(job_id)
 
     job = next(
-        (job for job in jobs if job.get("id") == job_id),
+        (job for job in jobs if str(job.get("id")) == str(tracking_id)),
         None
     )
 
@@ -173,7 +209,7 @@ def apply_to_job(
 
     record_job_event(
         session["user_id"],
-        job_id,
+        tracking_id,
         "apply_clicked"
     )
 
@@ -187,13 +223,37 @@ def read_saved_jobs(session: dict = Depends(get_session_from_header)):
     return get_saved_jobs(session["user_id"])
 
 
+@app.post("/jobs/saved", status_code=201)
+def create_saved_job(
+    request: SavedJobRequest,
+    session: dict = Depends(get_session_from_header),
+):
+    return save_job(session["user_id"], request.model_dump())
+
+
+@app.delete("/jobs/saved/{job_id}")
+def delete_saved_job(
+    job_id: str,
+    session: dict = Depends(get_session_from_header),
+):
+    normalized_id = _coerce_job_id(job_id)
+    if not unsave_job(session["user_id"], normalized_id):
+        raise HTTPException(status_code=404, detail="Saved job not found")
+    return {"success": True, "action": "unsave_job", "job_id": normalized_id}
+
+
 @app.put("/jobs/{job_id}/tracking")
 def update_job_tracking(
-    job_id: int,
+    job_id: str,
     request: JobTrackingRequest,
     session: dict = Depends(get_session_from_header),
 ):
-    return track_job(session["user_id"], job_id, request.status)
+    return track_job(session["user_id"], _coerce_job_id(job_id), request.status)
+
+
+def _coerce_job_id(job_id: str) -> int | str:
+    """Retain Remotive's numeric ID behavior and preserve namespaced IDs."""
+    return int(job_id) if job_id.isdecimal() else job_id
 
 
 #straight map form external API
