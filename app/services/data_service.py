@@ -87,7 +87,9 @@ def search_jobs_by_filters(filters):
             for skill in job.get("skills", [])
         ]
 
-        job_location = job.get("location", "").lower()
+        #job_location = job.get("location", "").lower()
+        
+        job_location = (job.get("location") or "").lower()
 
         score = 0
 
@@ -150,6 +152,10 @@ def get_jobs_for_skill_analysis(target_role: str):
         return []
 
     jobs = get_jobs()
+
+    for job in jobs:
+     if job.get("location") is None:
+        print("JOB WITH NULL LOCATION::::::::::::::::::::::::::::::::::::::::", job)
 
     target = target_role.lower()
 
