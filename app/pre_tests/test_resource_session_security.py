@@ -160,7 +160,7 @@ def test_qdrant_cv_search_filter_includes_owner_and_cv(monkeypatch):
 
     monkeypatch.setattr(cv_vector_store, "client", Client())
 
-    assert cv_vector_store.search_cv("cv-b", "guest-a", [0.1]) == []
+    assert cv_vector_store.search_cv("cv-b", "guest-a", [0.1] * 768) == []
     conditions = observed["query_filter"]["must"]
     assert {condition["key"]: condition["match"]["value"] for condition in conditions} == {
         "cv_id": "cv-b",

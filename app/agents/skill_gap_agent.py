@@ -5,43 +5,102 @@ from app.services.skill_recommendation_service import generate_skill_recommendat
 
 def handle_skill_gap_analysis(query: str, user_context=None):
 
-    print("------ Skill Gap Agent ------")
-
-    if not user_context:
+    if not isinstance(query, str) or not query.strip():
         return {
             "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
+            "error": "A skill-analysis query is required.",
+        }
+
+    print("------ Skill Gap Agent ------")
+
+    if not isinstance(user_context, dict):
+        return {
+            "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
             "message": "User profile information is unavailable."
         }
 
     # 1. Get user profile
     profile = user_context.get("profile") or {}
+    if not isinstance(profile, dict):
+        return {
+            "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
+            "message": "User profile information is unavailable.",
+        }
 
     user_skills = profile.get("skills", [])
     target_role = profile.get("target_role")
 
-    if not target_role:
+    if not isinstance(user_skills, (list, str)):
+        user_skills = []
+
+    if not isinstance(target_role, str) or not target_role.strip():
         return {
             "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
             "message": "Please set your target role in your profile."
         }
 
     # 2. Retrieve relevant jobs
-    jobs = get_jobs_for_skill_analysis(target_role)
+    try:
+        jobs = get_jobs_for_skill_analysis(target_role)
+    except Exception:
+        return {
+            "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
+            "error": "Skill analysis is temporarily unavailable.",
+        }
+
+    if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
+        return {
+            "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
+            "error": "Skill analysis is temporarily unavailable.",
+        }
 
     if not jobs:
         return {
             "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
             "message": f"No relevant jobs found for {target_role}."
         }
 
     # 3. Analyse skill gaps
-    analysis = analyse_skill_gaps(user_skills, jobs)
+    try:
+        analysis = analyse_skill_gaps(user_skills, jobs)
+        if not isinstance(analysis, dict):
+            raise TypeError("Skill analysis returned an invalid result")
+        required_lists = (
+            "user_skills",
+            "matched_skills",
+            "high_priority_gaps",
+            "medium_priority_gaps",
+            "low_priority_gaps",
+        )
+        if any(not isinstance(analysis.get(key), list) for key in required_lists):
+            raise TypeError("Skill analysis returned incomplete data")
+        if not isinstance(analysis.get("total_jobs_analysed"), int):
+            raise TypeError("Skill analysis returned incomplete data")
+        if not isinstance(analysis.get("relevant_skill_coverage"), (int, float)):
+            raise TypeError("Skill analysis returned incomplete data")
+    except Exception:
+        return {
+            "intent": "skill_gap_analysis",
+            "agent": "skill_gap_agent",
+            "error": "Skill analysis is temporarily unavailable.",
+        }
 
     # 4. Generate AI recommendations
-    recommendations = generate_skill_recommendations(
-        target_role,
-        analysis
-    )
+    try:
+        recommendations = generate_skill_recommendations(target_role, analysis)
+        if not isinstance(recommendations, dict):
+            raise TypeError("Skill recommendations returned an invalid result")
+    except Exception:
+        recommendations = {
+            "error": "Skill recommendations are temporarily unavailable."
+        }
 
     # 5. Prepare UI-friendly skill groups
     skill_assessment = {

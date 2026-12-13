@@ -1,9 +1,11 @@
 from urllib import response
 import uuid
 import os
+import math
 from fastapi import FastAPI, HTTPException, UploadFile, File, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from opentelemetry import context
+from langchain_core.documents import Document
 from app.context.session_router import (
     router as session_router,
     get_session_from_header
@@ -14,7 +16,7 @@ import time
 # from app import rag_prompt
 from app.prompts import SYSTEM_PROMPT
 from app.models.schemas import (
-    AskRequest, CVSearchRequest, JobTrackingRequest, SavedJobRequest,
+    AskRequest, CVPasteRequest, CVSearchRequest, JobTrackingRequest, SavedJobRequest,
     JobDiscoveryResponse,
 )
 from app.services import semantic_search_service
@@ -52,6 +54,7 @@ from app.services.job_relevance import filter_relevant_jobs, normalize_search_qu
 import json
 from app.services.cv_processor import chunk_documents
 from app.services.cv_embeddings import embed_documents
+from app.services.cv_graph import CVAnswerGenerationError, get_cv_graph
 
 from app.services.cv_vector_store import (
     ensure_cv_collection,
@@ -731,21 +734,65 @@ async def upload_cv(
         f"{cv_id}.pdf"
     )
 
-    content = await file.read()
+    try:
+        content = await file.read()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Uploaded PDF could not be read.")
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded PDF is empty.")
 
-    with open(file_path, "wb") as f:
-        f.write(content)
+    try:
+        with open(file_path, "wb") as f:
+            f.write(content)
+    except OSError:
+        raise HTTPException(status_code=500, detail="CV upload could not be saved.")
 
-    documents = parse_cv(file_path)
-    chunks = chunk_documents(documents)
-    embedded_chunks = embed_documents(chunks)
-    ensure_cv_collection()
+    try:
+        documents = parse_cv(file_path)
+        if not isinstance(documents, list) or not documents:
+            raise ValueError("No PDF pages were extracted")
+    except Exception:
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+        raise HTTPException(status_code=422, detail="Uploaded file is not a readable PDF.")
 
-    stored = store_cv_embeddings(
-    cv_id,
-    session["user_id"],
-    embedded_chunks
-)
+    try:
+        chunks = chunk_documents(documents)
+        if not isinstance(chunks, list) or not chunks:
+            raise ValueError("PDF contains no extractable text")
+    except Exception:
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+        raise HTTPException(status_code=422, detail="PDF contains no extractable text.")
+
+    try:
+        embedded_chunks = embed_documents(chunks)
+        if not isinstance(embedded_chunks, list) or not embedded_chunks:
+            raise ValueError("No embeddings were generated")
+        if any(
+            not isinstance(item, dict)
+            or not isinstance(item.get("vector"), list)
+            or not item["vector"]
+            for item in embedded_chunks
+        ):
+            raise ValueError("Embedding result is invalid")
+
+        ensure_cv_collection()
+        stored = store_cv_embeddings(
+            cv_id,
+            session["user_id"],
+            embedded_chunks,
+        )
+    except Exception:
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail="CV processing failed.")
 
     return {
     "cv_id": cv_id,
@@ -758,32 +805,160 @@ async def upload_cv(
     "status": "stored"
 }
 
+
+@app.post("/cv/paste")
+async def paste_cv(
+    request: CVPasteRequest,
+    session: dict = Depends(get_session_from_header),
+):
+    text = request.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Pasted CV text cannot be empty.")
+    if len(text) > 50000:
+        raise HTTPException(status_code=422, detail="Pasted CV text exceeds the 50000 character limit.")
+    if not isinstance(session, dict) or not isinstance(session.get("user_id"), str) or not session["user_id"].strip():
+        raise HTTPException(status_code=401, detail="Session user is unavailable.")
+
+    cv_id = f"cv_{uuid.uuid4().hex[:8]}"
+    document = Document(
+        page_content=text,
+        metadata={"page": None, "source_type": "pasted_text"},
+    )
+
+    try:
+        chunks = chunk_documents([document])
+        if not isinstance(chunks, list) or not chunks:
+            raise ValueError("Pasted CV text produced no searchable chunks")
+    except Exception:
+        raise HTTPException(status_code=422, detail="Pasted CV text could not be prepared for search.")
+
+    try:
+        embedded_chunks = embed_documents(chunks)
+        if not isinstance(embedded_chunks, list) or len(embedded_chunks) != len(chunks):
+            raise ValueError("CV embedding result is incomplete")
+        ensure_cv_collection()
+        stored = store_cv_embeddings(
+            cv_id,
+            session["user_id"],
+            embedded_chunks,
+            source_type="pasted_text",
+        )
+    except Exception:
+        raise HTTPException(status_code=503, detail="Pasted CV processing is temporarily unavailable.")
+
+    return {
+        "cv_id": cv_id,
+        "filename": "Pasted CV text",
+        "pages": 0,
+        "chunks": len(chunks),
+        "embeddings": len(embedded_chunks),
+        "vector_size": len(embedded_chunks[0]["vector"]),
+        "stored": stored,
+        "status": "stored",
+        "source_type": "pasted_text",
+    }
+
 @app.post("/cv/search")
 async def cv_search(
     request: CVSearchRequest,
     session: dict = Depends(get_session_from_header),
 ):
+    if not request.cv_id.strip() or not request.query.strip():
+        raise HTTPException(status_code=422, detail="CV ID and search query are required.")
+    if not isinstance(session, dict) or not isinstance(session.get("user_id"), str) or not session["user_id"].strip():
+        raise HTTPException(status_code=401, detail="Session user is unavailable.")
 
-    query_vector = embed_query(request.query)
-
-    results = search_cv(
-        request.cv_id,
-        session["user_id"],
-        query_vector,
-        top_k=3
-    )
+    try:
+        query_vector = embed_query(request.query)
+        results = search_cv(
+            request.cv_id,
+            session["user_id"],
+            query_vector,
+            top_k=3
+        )
+        if not isinstance(results, list):
+            raise ValueError("CV search returned invalid results")
+        formatted_results = []
+        for result in results:
+            payload = getattr(result, "payload", None)
+            score = getattr(result, "score", None)
+            if not isinstance(payload, dict) or not {"text", "page", "chunk_index"}.issubset(payload):
+                raise ValueError("CV search returned invalid result metadata")
+            if not isinstance(payload["text"], str) or not isinstance(payload["chunk_index"], int):
+                raise ValueError("CV search returned invalid result metadata")
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+                raise ValueError("CV search returned an invalid score")
+            formatted_results.append({
+                "text": payload["text"],
+                "page": payload["page"],
+                "chunk_index": payload["chunk_index"],
+                "score": score,
+                "source_type": payload.get("source_type", "uploaded_pdf"),
+            })
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="CV search is temporarily unavailable.")
 
     return {
         "cv_id": request.cv_id,
         "query": request.query,
-        "results": [
-            {
-                "text": result.payload["text"],
-                "page": result.payload["page"],
-                "chunk_index": result.payload["chunk_index"],
-                "score": result.score
-            }
-            for result in results
-        ]
+        "results": formatted_results,
+    }
+
+
+@app.post(
+    "/cv/ask",
+    description=(
+        "Answer a question from a user's CV with page and passage citations. "
+        "CV_RELEVANCE_THRESHOLD optionally sets a minimum Qdrant cosine score; "
+        "when unset, no score cutoff is applied because a production cutoff "
+        "has not been calibrated for this corpus."
+    ),
+)
+async def cv_ask(
+    request: CVSearchRequest,
+    session: dict = Depends(get_session_from_header),
+):
+    if not isinstance(request.cv_id, str) or not request.cv_id.strip():
+        raise HTTPException(status_code=422, detail="CV ID is required.")
+    if not isinstance(request.query, str) or not request.query.strip():
+        raise HTTPException(status_code=422, detail="A question is required.")
+    if not isinstance(session, dict) or not isinstance(session.get("user_id"), str) or not session["user_id"].strip():
+        raise HTTPException(status_code=401, detail="Session user is unavailable.")
+
+    try:
+        result = get_cv_graph().invoke({
+            "cv_id": request.cv_id,
+            "user_id": session["user_id"],
+            "query": request.query.strip(),
+        })
+    except CVAnswerGenerationError:
+        raise HTTPException(status_code=502, detail="CV answer generation returned an invalid response.")
+    except Exception:
+        raise HTTPException(status_code=503, detail="CV answering is temporarily unavailable.")
+
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=503, detail="CV answering is temporarily unavailable.")
+
+    answer = result.get("answer")
+    has_relevant_context = result.get("has_relevant_context")
+    citations = result.get("citations")
+    if (
+        not isinstance(answer, str)
+        or not answer.strip()
+        or not isinstance(has_relevant_context, bool)
+        or not isinstance(citations, list)
+        or (has_relevant_context and not citations)
+        or (not has_relevant_context and citations)
+    ):
+        raise HTTPException(status_code=502, detail="CV answer generation returned an invalid response.")
+
+    return {
+        "cv_id": request.cv_id,
+        "question": request.query.strip(),
+        "answer": answer,
+        "has_relevant_context": has_relevant_context,
+        "citations": citations,
     }
 

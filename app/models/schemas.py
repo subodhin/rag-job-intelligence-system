@@ -19,6 +19,10 @@ class CVSearchRequest(BaseModel):
     query: str
 
 
+class CVPasteRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=50000)
+
+
 class JobTrackingRequest(BaseModel):
     status: Literal["saved", "applied", "interview", "rejected", "offer"]
 

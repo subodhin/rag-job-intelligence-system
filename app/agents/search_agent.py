@@ -14,19 +14,33 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 def handle_job_search(query: str, user_context=None):
 
+    empty_filters = {"title": None, "skills": [], "location": None}
+    if not isinstance(query, str) or not query.strip():
+        return {
+            "intent": "job_search",
+            "agent": "search_agent",
+            "filters": empty_filters,
+            "results": [],
+            "error": "A search query is required.",
+        }
+
+    if not isinstance(user_context, dict):
+        user_context = {}
+
     print("------ Job Search Agent!-----")
-    print("Agent Query:", query)
-    print("Agent Context:", user_context)
 
     # ---------------------------------------
     # Extract persistent context
     # ---------------------------------------
 
-    profile = (user_context or {}).get("profile") or {}
-    preferences = (user_context or {}).get("preferences") or {}
-    conversation = (user_context or {}).get("conversation") or []
+    profile = user_context.get("profile") or {}
+    preferences = user_context.get("preferences") or {}
+    conversation = user_context.get("conversation") or []
+    profile = profile if isinstance(profile, dict) else {}
+    preferences = preferences if isinstance(preferences, dict) else {}
+    conversation = conversation if isinstance(conversation, list) else []
 
-    conversation = conversation[-6:]
+    conversation = [message for message in conversation[-6:] if isinstance(message, dict)]
 
     # Convert conversation into readable text
     conversation_text = "\n".join(
@@ -112,18 +126,25 @@ Rules:
     # Debug: show planner prompt
     # ---------------------------------------
 
-    print("\n========== PLANNER PROMPT ==========")
-    print(prompt)
-    print("====================================\n")
-
     # ---------------------------------------
     # Call Groq
     # ---------------------------------------
 
-    response = requests.post(
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        return {
+            "intent": "job_search",
+            "agent": "search_agent",
+            "filters": empty_filters,
+            "results": [],
+            "error": "Job search is temporarily unavailable.",
+        }
+
+    try:
+        response = requests.post(
         GROQ_URL,
         headers={
-            "Authorization": f"Bearer {os.getenv('GROQ_API_KEY')}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         },
         json={
@@ -137,70 +158,53 @@ Rules:
             "temperature": 0
         },
         timeout=30
-    )
-
-    response.raise_for_status()
-
-    data = response.json()
-
-    # ---------------------------------------
-    # Get raw Groq response
-    # ---------------------------------------
-
-    raw_response = data["choices"][0]["message"]["content"].strip()
-
-    print("\nContext Query Planner RAW RESPONSE:>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>")
-    print(raw_response)
-
-    # ---------------------------------------
-    # Parse planner response
-    # ---------------------------------------
-
-    try:
-
+        )
+        response.raise_for_status()
+        data = response.json()
+        raw_response = data["choices"][0]["message"]["content"].strip()
         filters = json.loads(raw_response)
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+        return {
+            "intent": "job_search",
+            "agent": "search_agent",
+            "filters": empty_filters,
+            "results": [],
+            "error": "Job search is temporarily unavailable.",
+        }
 
-        # Planner must return a JSON object
-        if not isinstance(filters, dict):
-
-            print(
-                "ERROR: Planner returned non-object JSON:",
-                filters
-            )
-
-            filters = {
-                "title": None,
-                "skills": [],
-                "location": None
-            }
-
-    except json.JSONDecodeError:
-
-        print("ERROR: Could not parse planner response.")
-
+    if not isinstance(filters, dict):
+        filters = empty_filters
+    else:
+        title = filters.get("title")
+        location = filters.get("location")
+        skills = filters.get("skills")
         filters = {
-            "title": None,
-            "skills": [],
-            "location": None
+            "title": title if isinstance(title, str) else None,
+            "skills": [skill for skill in skills if isinstance(skill, str) and skill.strip()]
+            if isinstance(skills, list) else [],
+            "location": location if isinstance(location, str) else None,
         }
 
     # ---------------------------------------
     # Debug derived filters
     # ---------------------------------------
 
-    print("\nContext-derived filters:")
-    print(filters)
-
     # ---------------------------------------
     # Search jobs
     # ---------------------------------------
 
-    jobs = search_jobs_by_filters(filters)
-
-    print(
-        "\nContext-aware search results:",
-        len(jobs)
-    )
+    try:
+        jobs = search_jobs_by_filters(filters)
+        if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
+            raise TypeError("Job search returned an invalid result")
+    except Exception:
+        return {
+            "intent": "job_search",
+            "agent": "search_agent",
+            "filters": filters,
+            "results": [],
+            "error": "Job search is temporarily unavailable.",
+        }
 
     # ---------------------------------------
     # Return agent response

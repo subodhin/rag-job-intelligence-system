@@ -7,14 +7,20 @@ def select_tool(intent: str, query: str):
         "Selecting tool for intent:::::::::::::::",
         intent,
         "and query:",
-        query
+        "[redacted]"
     )
-
-    query_lower = query.lower()
 
     if isinstance(intent, dict):
         intent = intent.get("intent")
-        print("slecting tool query check:::::2", query_lower, intent)
+
+    if not isinstance(intent, str) or not isinstance(query, str):
+        return None
+
+    intent = intent.strip()
+    if not intent or not query.strip():
+        return None
+
+    query_lower = query.lower()
 
 
     if intent == "job_search":
