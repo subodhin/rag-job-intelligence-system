@@ -1,0 +1,17 @@
+{
+  "description": "Synthetic CV evaluation fixture. Expected IDs and facts are illustrative labels and must be manually labelled against the exact test CV before a meaningful benchmark.",
+  "synthetic_cv": [
+    {"chunk_id": 0, "text": "Maya Chen worked as a Backend Engineer at Northstar Labs from 2021 to 2024, building Python services."},
+    {"chunk_id": 1, "text": "Skills include Python, FastAPI, PostgreSQL, Docker, and AWS."},
+    {"chunk_id": 2, "text": "Maya earned a BSc in Computer Science from Example State University in 2021."},
+    {"chunk_id": 3, "text": "Project: built a volunteer scheduling platform using FastAPI and PostgreSQL for 300 community volunteers."},
+    {"chunk_id": 4, "text": "At Northstar Labs, reduced API response latency by 35 percent through caching and query optimization."}
+  ],
+  "questions": [
+    {"question": "What role did Maya hold at Northstar Labs and when?", "relevant_chunk_ids": [0], "expected_answer_facts": ["Backend Engineer", "2021 to 2024"], "category": "experience"},
+    {"question": "Which backend and cloud technologies are listed as skills?", "relevant_chunk_ids": [1], "expected_answer_facts": ["Python", "FastAPI", "AWS"], "category": "skills"},
+    {"question": "What degree did Maya earn and where?", "relevant_chunk_ids": [2], "expected_answer_facts": ["BSc in Computer Science", "Example State University"], "category": "education"},
+    {"question": "Describe the volunteer scheduling project and its scale.", "relevant_chunk_ids": [3], "expected_answer_facts": ["FastAPI", "PostgreSQL", "300 community volunteers"], "category": "projects"},
+    {"question": "How did Maya improve API performance?", "relevant_chunk_ids": [4], "expected_answer_facts": ["35 percent", "caching", "query optimization"], "category": "experience"}
+  ]
+}
