@@ -5,14 +5,20 @@ from app.tools.tool_router import select_tool, execute_tool
 
 def get_previous_jobs(user_context):
 
+    if not isinstance(user_context, dict):
+        return []
+
     conversation = user_context.get(
         "conversation",
         []
-    ) if user_context else []
+    )
+
+    if not isinstance(conversation, list):
+        return []
 
     for message in reversed(conversation):
 
-        if message.get("role") != "assistant":
+        if not isinstance(message, dict) or message.get("role") != "assistant":
             continue
 
         try:
@@ -20,8 +26,9 @@ def get_previous_jobs(user_context):
                 message.get("content", "")
             )
 
-            if response.get("agent") == "search_agent":
-                return response.get("results", [])
+            if isinstance(response, dict) and response.get("agent") == "search_agent":
+                results = response.get("results", [])
+                return [job for job in results if isinstance(job, dict)] if isinstance(results, list) else []
 
         except (json.JSONDecodeError, TypeError):
             continue
@@ -30,6 +37,9 @@ def get_previous_jobs(user_context):
 
 
 def resolve_job(query: str, jobs):
+
+    if not isinstance(query, str) or not isinstance(jobs, list):
+        return None
 
     query_lower = query.lower()
 
@@ -68,14 +78,17 @@ def resolve_job(query: str, jobs):
 
 def handle_job_action(query: str, user_context=None):
 
+    if not isinstance(query, str) or not query.strip():
+        return {"intent": "job_action", "agent": "action_agent", "error": "A job action is required."}
+
+    if not isinstance(user_context, dict):
+        user_context = {}
+
     print("------ Job Action Agent -----")
     print("Action Query:", query)
 
-    user = (
-        user_context.get("user", {})
-        if user_context
-        else {}
-    )
+    user = user_context.get("user", {})
+    user = user if isinstance(user, dict) else {}
 
     user_id = user.get("user_id")
 
@@ -95,6 +108,8 @@ def handle_job_action(query: str, user_context=None):
 
     if tool_name is None:
         return {
+            "intent": "job_action",
+            "agent": "action_agent",
             "error": "Could not determine job action"
         }
 
@@ -104,11 +119,23 @@ def handle_job_action(query: str, user_context=None):
 
     if tool_name == "get_saved_jobs":
 
-        result = execute_tool(
-            tool_name,
-            query,
-            user_id=user_id
-        )
+        if not user_id:
+            return {
+                "intent": "job_action",
+                "agent": "action_agent",
+                "tool": tool_name,
+                "error": "User ID is required.",
+            }
+
+        try:
+            result = execute_tool(tool_name, query, user_id=user_id)
+        except Exception:
+            return {
+                "intent": "job_action",
+                "agent": "action_agent",
+                "tool": tool_name,
+                "error": "Could not retrieve saved jobs.",
+            }
 
         return {
             "intent": "job_action",
@@ -151,6 +178,23 @@ def handle_job_action(query: str, user_context=None):
             )
         }
 
+    required_fields = ("id",) if tool_name == "track_job" else ("id", "title", "job_url")
+    if any(not job.get(field) for field in required_fields):
+        return {
+            "intent": "job_action",
+            "agent": "action_agent",
+            "tool": tool_name,
+            "error": "The selected job is missing required information.",
+        }
+
+    if not user_id:
+        return {
+            "intent": "job_action",
+            "agent": "action_agent",
+            "tool": tool_name,
+            "error": "User ID is required.",
+        }
+
     print(
         "Resolved Job:",
         job.get("id"),
@@ -161,12 +205,21 @@ def handle_job_action(query: str, user_context=None):
     # Execute action
     # ---------------------------------------
 
-    result = execute_tool(
-        tool_name,
-        query,
-        user_id=user_id,
-        job=job
-    )
+    try:
+        result = execute_tool(
+            tool_name,
+            query,
+            user_id=user_id,
+            job=job
+        )
+    except Exception:
+        return {
+            "intent": "job_action",
+            "agent": "action_agent",
+            "tool": tool_name,
+            "job": job,
+            "error": "Could not complete the job action.",
+        }
 
     return {
         "intent": "job_action",
