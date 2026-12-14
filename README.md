@@ -446,4 +446,303 @@ ai-career-intelligence-platform/
 │   │   └── README.md
 │   │
 │   ├── tests/
-│   ├
+│   ├── requirements.txt
+│   └── README.md
+│
+└── frontend/
+    ├── app/
+    ├── components/
+    ├── public/
+    ├── package.json
+    └── README.md
+```
+
+*Note: This is a high-level illustrative structure. Refer to the individual repositories for the actual directory layout.*
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+Install the following before running the project:
+
+- Python 3.11+
+- Node.js and npm
+- Docker
+- Git
+- Access to the required API keys
+- A running Qdrant instance or configured Qdrant Cloud collection
+
+### 1. Clone the backend
+
+```bash
+git clone https://github.com/subodhin/rag-job-intelligence-system.git
+
+cd rag-job-intelligence-system
+```
+
+### 2. Create a Python virtual environment
+
+```bash
+python3 -m venv venv311
+
+source venv311/bin/activate
+```
+
+### 3. Install dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 4. Configure Qdrant
+
+For a local Qdrant instance, run:
+
+```bash
+docker run -p 6333:6333 -p 6334:6334 \
+  -v "$(pwd)/qdrant_storage:/qdrant/storage" \
+  qdrant/qdrant
+```
+
+The local dashboard is available at:
+
+```text
+http://localhost:6333/dashboard
+```
+
+Alternatively, configure the application to use a Qdrant Cloud instance.
+
+### 5. Configure environment variables
+
+Create a `.env` file in the backend project directory.
+
+```env
+GROQ_API_KEY=your_groq_api_key
+GEMINI_API_KEY=your_gemini_api_key
+QDRANT_URL=http://localhost:6333
+```
+
+Use the appropriate Qdrant Cloud URL when connecting to a hosted instance.
+
+### 6. Start the backend
+
+Run the FastAPI application:
+
+```bash
+uvicorn app.main:app --reload
+```
+
+The local API documentation should be available at:
+
+```text
+http://localhost:8000/docs
+```
+
+### 7. Run the frontend
+
+Clone the frontend repository:
+
+```bash
+git clone https://github.com/subodhin/ai-job-assistant-ui.git
+
+cd ai-job-assistant-ui
+```
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Configure the frontend API base URL according to the frontend application's environment-variable configuration.
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+The frontend should be available at:
+
+```text
+http://localhost:3000
+```
+
+---
+
+## Configuration
+
+The backend requires API credentials and database connection settings.
+
+| Variable | Description |
+|---|---|
+| `GROQ_API_KEY` | API key for Groq LLM integration |
+| `GEMINI_API_KEY` | API key for Gemini embedding generation |
+| `QDRANT_URL` | Qdrant instance URL |
+
+Keep credentials in environment variables.
+
+Do not commit `.env` files, API keys or other secrets to source control.
+
+---
+
+## Testing
+
+The backend includes automated tests for application components and AI-related workflows.
+
+Run the test suite from the backend directory:
+
+```bash
+pytest
+```
+
+To run a specific test module:
+
+```bash
+pytest tests/
+```
+
+For retrieval evaluation, follow the instructions in [RAG Evaluation](#rag-evaluation).
+
+### Testing considerations
+
+AI application testing should cover more than successful API responses.
+
+Important areas include:
+
+- Input validation.
+- Error handling.
+- Intent classification and fallback behaviour.
+- Agent routing.
+- Document ingestion.
+- Retrieval filtering.
+- Empty retrieval results.
+- Response structure validation.
+- Source reference consistency.
+
+Retrieval quality and generated-answer quality should be evaluated separately.
+
+---
+
+## Deployment
+
+The project uses a component-based deployment approach.
+
+| Component | Platform | Responsibility |
+|---|---|---|
+| Backend API | Render | Hosts the FastAPI application |
+| Frontend | Vercel | Frontend deployment target |
+| Vector database | Qdrant | Embedding storage and retrieval |
+| Relational database | Neon | PostgreSQL hosting |
+
+### Backend API
+
+The backend is deployed on Render.
+
+Live API documentation:
+
+[https://ai-job-assistant-api-0u33.onrender.com/docs](https://ai-job-assistant-api-0u33.onrender.com/docs)
+
+### Frontend
+
+The Next.js frontend is structured for deployment on Vercel.
+
+Add the public application URL here once deployment is complete.
+
+### Deployment considerations
+
+Before deploying:
+
+- Configure production environment variables.
+- Use a secured Qdrant endpoint.
+- Verify database connectivity.
+- Configure frontend-to-backend API communication.
+- Review CORS settings.
+- Avoid exposing API credentials.
+- Validate deployment logs and API health.
+
+---
+
+## Security and Data Handling
+
+The platform processes user-provided CV content and communicates with external AI services.
+
+Important considerations include:
+
+- API keys should be stored as environment variables.
+- Sensitive credentials should never be committed to Git.
+- Uploaded CV content is used for embedding generation and question answering.
+- CV text and embeddings are stored in Qdrant.
+- Retrieved content should be treated as untrusted input.
+- Application-level validation should be applied to incoming requests.
+
+### Current implementation considerations
+
+The CV workflow uses application-provided user and CV identifiers for retrieval filtering. These identifiers should not be treated as a substitute for independent authentication and authorization.
+
+A production deployment should include appropriate identity verification, access-control enforcement, data-retention policies and secure document deletion workflows.
+
+---
+
+## Known Limitations
+
+The following are important limitations of the current implementation:
+
+| Area | Current limitation |
+|---|---|
+| Scanned PDFs | OCR for image-only documents is not implemented |
+| CV authorization | Session-provided identifiers are not independent authentication |
+| Data lifecycle | Complete CV retention and deletion workflows are not implemented |
+| RAG evaluation | Evaluation labels require validation against actual indexed chunks |
+| Answer evaluation | Current answer checks are heuristic rather than full semantic evaluation |
+| Retrieval threshold | Optional relevance threshold requires calibration |
+| Frontend deployment | Public frontend URL has not yet been added |
+
+These limitations are documented to make the current implementation scope transparent.
+
+---
+
+## Roadmap
+
+Potential areas for further development include:
+
+- OCR support for scanned CV documents.
+- Improved document chunking strategies.
+- Retrieval relevance threshold calibration.
+- More comprehensive RAG evaluation datasets.
+- Semantic answer-grounding evaluation.
+- Authentication and authorization.
+- CV lifecycle management and deletion.
+- Expanded job source integrations.
+- Improved agent observability and execution tracing.
+- Production monitoring and performance evaluation.
+
+---
+
+## Repositories
+
+### Backend
+
+[AI Job Intelligence System](https://github.com/subodhin/rag-job-intelligence-system)
+
+FastAPI backend, agent orchestration, AI services, CV ingestion, RAG workflows and evaluation.
+
+### Frontend
+
+[AI Job Assistant UI](https://github.com/subodhin/ai-job-assistant-ui)
+
+Next.js frontend application built with React, TypeScript and Ant Design.
+
+---
+
+## Author
+
+**Subodhi Nanayakkara**
+
+Software Engineer | AI Engineer
+
+Focused on applied AI engineering, agentic workflows, RAG systems, LLM integrations and full-stack application development.
+
+[GitHub](https://github.com/subodhin)
