@@ -24,6 +24,7 @@ The platform uses specialized AI agents to interpret user intent, route requests
 - [Known Limitations](#known-limitations)
 - [Roadmap](#roadmap)
 - [Repositories](#repositories)
+- [License](#license)
 - [Author](#author)
 
 ---
@@ -734,6 +735,12 @@ FastAPI backend, agent orchestration, AI services, CV ingestion, RAG workflows a
 [AI Job Assistant UI](https://github.com/subodhin/ai-job-assistant-ui)
 
 Next.js frontend application built with React, TypeScript and Ant Design.
+
+## License
+
+This project is licensed under the MIT License – see the [LICENSE](LICENSE) file for details.
+
+Copyright (c) 2026 Subodhi Nanayakkara.
 
 ---
 
